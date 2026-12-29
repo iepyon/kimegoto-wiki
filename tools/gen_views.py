@@ -20,10 +20,10 @@ import re
 import sys
 
 from tools import agenda, schema, scope_cmd
-from tools.cards import Wiki, resolve_root
+from tools.cards import Wiki, resolve_root, yaml_scalar
 
-HEADER = ("<!-- 生成物: gen_views.py %s による機械生成。手編集禁止。"
-          "生成基準日: %s / ontology-version: %s -->")
+GENERATED_BY = "生成物: gen_views.py %s による機械生成。手編集禁止。"
+HEADER = "<!-- " + GENERATED_BY + "生成基準日: %s / ontology-version: %s -->"
 
 # 既存のビューから生成基準日を読み戻すための正規表現。
 GENERATED_ON = re.compile(r"生成基準日:\s*(\d{4}-\d{2}-\d{2})")
@@ -377,12 +377,63 @@ def view_metrics(ctx):
     return "\n".join(out).rstrip() + "\n"
 
 
+def view_backlinks(ctx):
+    """開いているカードを指すカードの一覧（Obsidian Bases。docs/obsidian.md）。
+
+    サイドバーに置くと `this` が開いているカードになり、議題 → 子、決定 → 制約・前提、
+    LOG → そこから生えたカード、が型ごとの表で出る。カードには逆向きの一覧を書かない
+    （CLAUDE.md「リンクは片方向」）ので、逆引きは表示側でだけ行う。
+
+    **リンクだけで引き、語彙も閾値も持たない。** `status` の値や日数で絞ると
+    ontology の写しになり、`gen_views` の述語と食い違い始める。
+    フォルダと列は ontology から作る。LOG（`meetings/`）は表に出さない。表のセルは
+    Obsidian で編集でき、不変層を書き換える入口になるため。
+
+    カードの中身に依存しないので生成基準日を持たない（日付で書き換わらない）。
+    """
+    o = ctx.o
+    types = [t for t in o.type_names()
+             if o.spec(t).get("nested-under") != "meetings" and o.dir_of(t)]
+    headlines = list(dict.fromkeys(o.headline_field(t) for t in types))
+    columns = ["file.name"] + ["note.%s" % f for f in headlines + ["status", "信頼度"]]
+
+    out = ["# " + GENERATED_BY % "backlinks" + "ontology-version: %s" % o.version,
+           "# サイドバーに置いて使う。`this` が開いているカードを指す（docs/obsidian.md）。",
+           "filters:",
+           "  and:",
+           "    - %s" % yaml_scalar("file.hasLink(this.file)"),
+           "    - or:"]
+    out += ["        - %s" % yaml_scalar('file.inFolder("%s")' % o.dir_of(t)) for t in types]
+    out += ["views:",
+            "  - type: table",
+            "    name: このカードを指すもの",
+            "    groupBy:",
+            "      property: note.type",
+            "      direction: ASC",
+            "    order:"]
+    out += ["      - %s" % c for c in columns]
+    out += ["    sort:",
+            "      - property: file.name",
+            "        direction: ASC"]
+    return "\n".join(out) + "\n"
+
+
 VIEWS = {
     "open-items": view_open_items,
     "agenda-next": view_agenda_next,
     "index": view_index,
     "metrics": view_metrics,
+    "backlinks": view_backlinks,
 }
+
+# Obsidian Bases のビュー（`.base`）。中身はクエリで、絞り込みは Obsidian が開いたときに
+# 行うので、カードにも日付にも依存しない。カードより古くても作り直す理由が無い
+# （Stop フックの鮮度判定に混ぜると、毎ターン作り直し続ける）。
+BASES = {"backlinks"}
+
+
+def filename(name):
+    return name + (".base" if name in BASES else ".md")
 
 
 def render(wiki, name, today=None):
@@ -402,7 +453,7 @@ def generate(wiki, only=None, today=None, check=False):
         directory.mkdir(parents=True, exist_ok=True)
     default_ctx = Ctx(wiki, today)
     for name in names:
-        path = directory / ("%s.md" % name)
+        path = directory / filename(name)
         current = path.read_text(encoding="utf-8") if path.exists() else None
         ctx = default_ctx
         if check and today is None:
@@ -442,11 +493,11 @@ def main(argv=None):
     written, stale = generate(wiki, args.only, today, args.check)
     if args.check:
         for name in stale:
-            print("views/%s.md が古い（`kime views` で再生成する）" % name)
+            print("views/%s が古い（`kime views` で再生成する）" % filename(name))
         print("ビュー: %d件が古い" % len(stale))
         return 1 if stale else 0
     for name in written:
-        print("views/%s.md を生成した" % name)
+        print("views/%s を生成した" % filename(name))
     print("ビュー: %d件を更新（変更なし %d件）" % (len(written), len(VIEWS) - len(written)))
     return 0
 

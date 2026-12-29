@@ -1,6 +1,9 @@
 __pycache__/
 *.py[cod]
 
+# macOS の Finder が置くファイル
+.DS_Store
+
 # 対象の案件を指すだけのローカル設定
 .env
 
@@ -9,4 +12,5 @@ __pycache__/
 
 # ビューは生成物。Stop フックか `kime views` が手元で作る（README だけは追跡する）
 projects/*/views/*.md
+projects/*/views/*.base
 !projects/*/views/README.md
