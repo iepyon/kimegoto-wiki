@@ -43,9 +43,11 @@ def main():
                 continue
             # カードより新しいビューしか無いならスキップ（毎ターン全書き換えしない）。
             # 見るのは生成するビューだけ。views/README.md を混ぜると、それが古い限り毎ターン作り直す
-            paths = [wiki.views_dir / ("%s.md" % name) for name in gen_views.VIEWS]
-            if all(p.exists() for p in paths):
-                if min(p.stat().st_mtime for p in paths) >= wiki.newest_card_mtime():
+            # Bases のビュー（`.base`）はカードに依存しないので、無いときだけ作り直す理由になる。
+            paths = {name: wiki.views_dir / gen_views.filename(name) for name in gen_views.VIEWS}
+            derived = [p for name, p in paths.items() if name not in gen_views.BASES]
+            if all(p.exists() for p in paths.values()):
+                if min(p.stat().st_mtime for p in derived) >= wiki.newest_card_mtime():
                     continue
             gen_views.generate(wiki)
     except Exception:          # noqa: BLE001 — フックは作業を止めない

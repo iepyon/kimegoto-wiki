@@ -5,7 +5,7 @@ import datetime
 import unittest
 
 from tests.fixtures import WikiTestCase
-from tools import gen_views
+from tools import gen_views, miniyaml
 
 TODAY = datetime.date(2026, 9, 18)
 LOG = ("LOG", "LOG-20260918-01", {})
@@ -21,7 +21,52 @@ class HeaderTest(ViewTestCase):
         for name in gen_views.VIEWS:
             text = self.render([LOG], name)
             self.assertIn("手編集禁止", text, name)
-            self.assertIn("生成基準日: 2026-09-18", text, name)
+            if name not in gen_views.BASES:
+                self.assertIn("生成基準日: 2026-09-18", text, name)
+
+
+class BacklinksTest(ViewTestCase):
+    """`views/backlinks.base` — 開いているカードを指すカードの一覧（docs/obsidian.md D）。"""
+
+    def base(self, cards=(LOG,)):
+        return miniyaml.parse(self.render(list(cards), "backlinks"))
+
+    def folders(self, data):
+        return next(f["or"] for f in data["filters"]["and"] if isinstance(f, dict))
+
+    def test_YAMLとして読める(self):
+        data = self.base()
+        self.assertEqual(data["views"][0]["type"], "table")
+
+    def test_開いているカードを指すものだけを引く(self):
+        self.assertIn("file.hasLink(this.file)", self.base()["filters"]["and"])
+
+    def test_LOGは表に出さない(self):
+        # 表のセルは編集できる。不変層を書き換える入口を作らない。
+        folders = self.folders(self.base())
+        self.assertTrue(folders)
+        self.assertFalse(any("meetings" in f or "logs" in f for f in folders), folders)
+        self.assertIn('file.inFolder("decisions")', folders)
+        # views/ を入れると、ビュー自身が全カードを指しているので一覧が埋まる
+        self.assertFalse(any("views" in f for f in folders), folders)
+
+    def test_語彙と閾値で絞らない(self):
+        # status の値や日数をクエリに書くと ontology の写しになる
+        text = self.render([LOG], "backlinks")
+        for word in ("未決", "決着", "推測", "days", "today()"):
+            self.assertNotIn(word, text)
+
+    def test_見出しの列は型ごとのフィールドから作る(self):
+        order = self.base()["views"][0]["order"]
+        self.assertEqual(order[0], "file.name")
+        self.assertIn("note.title", order)
+        self.assertIn("note.内容", order)      # CON / ASM の見出し
+        self.assertNotIn("note.代替案", order)  # 入れ子の値は編集を誘うので出さない
+
+    def test_カードが変わっても書き換わらない(self):
+        before = self.render([LOG], "backlinks")
+        after = self.render([LOG, ("DEC", "DEC-001", {})], "backlinks")
+        self.assertEqual(before, after)
 
 
 class OpenItemsTest(ViewTestCase):
@@ -147,6 +192,12 @@ class GenerateTest(WikiTestCase):
         _, stale = gen_views.generate(wiki, today=TODAY, check=True)
         self.assertEqual(sorted(stale), sorted(gen_views.VIEWS))
         self.assertFalse(wiki.views_dir.exists())
+
+    def test_backlinksは拡張子baseで書く(self):
+        wiki = self.wiki([LOG])
+        gen_views.generate(wiki, today=TODAY)
+        self.assertTrue((wiki.views_dir / "backlinks.base").exists())
+        self.assertFalse((wiki.views_dir / "backlinks.md").exists())
 
     def test_生成後はcheckが通る(self):
         wiki = self.wiki([LOG, ("DEC", "DEC-001", {})])
